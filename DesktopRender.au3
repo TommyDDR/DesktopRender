@@ -1,6 +1,8 @@
 #include <GUIConstantsEx.au3>
 #include <AutoItConstants.au3>
 #include <ComboConstants.au3>
+#include <FileConstants.au3>
+#include <StringConstants.au3>
 #include <WindowsConstants.au3>
 #include <StaticConstants.au3>
 #include <ScreenCapture.au3>
@@ -66,6 +68,22 @@ Global Const $CMB_REFRESH_LEFT = 300
 Global Const $CMB_REFRESH_TOP = $THIRD_ROW_TOP
 Global Const $CMB_REFRESH_WIDTH = 72
 Global Const $CMB_REFRESH_HEIGHT = 25
+Global Const $CHK_PCSOUND_LEFT = 384
+Global Const $CHK_PCSOUND_TOP = $THIRD_ROW_TOP + 2
+Global Const $CHK_PCSOUND_WIDTH = 76
+Global Const $CHK_MIC_LEFT = 464
+Global Const $CHK_MIC_TOP = $THIRD_ROW_TOP + 2
+Global Const $CHK_MIC_WIDTH = 52
+Global Const $CMB_AUDIO_LEFT = 520
+Global Const $CMB_AUDIO_TOP = $THIRD_ROW_TOP
+Global Const $CMB_AUDIO_WIDTH = 168
+Global Const $CMB_AUDIO_HEIGHT = 25
+Global Const $AUDIO_PCSOUND_LABEL = "Son du PC (WASAPI)"
+Global Const $AUDIO_HELPER_EXE = @ScriptDir & "\WasapiLoopbackRec.exe"
+Global Const $AUDIO_HELPER_SRC = @ScriptDir & "\WasapiLoopbackRec.cs"
+Global Const $AUDIO_FLAG_FILE = @TempDir & "\DesktopRender_audio.flag"
+Global Const $AUDIO_STOP_FILE = @TempDir & "\DesktopRender_audio.stop"
+Global Const $AUDIO_MAX_SECONDS = 10800
 Global Const $FOURTH_ROW_TOP = 116
 Global Const $LBL_RECORD_LEFT = $BORDER
 Global Const $LBL_RECORD_TOP = $FOURTH_ROW_TOP + 2
@@ -83,6 +101,9 @@ Global $g_idLblProfile = 0
 Global $g_idCmbProfile = 0
 Global $g_idLblRefresh = 0
 Global $g_idCmbFps = 0
+Global $g_idChkPcSound = 0
+Global $g_idChkMic = 0
+Global $g_idCmbAudio = 0
 Global $g_idChkTop = 0
 Global $g_idChkAffinity = 0
 Global $g_idChkFollowMouse = 0
@@ -120,6 +141,18 @@ Global $g_sCfgRecordFormat = "mp4"
 Global $g_sCfgRecordCodec = "libx264"
 Global $g_sCfgRecordCodecArgs = " -preset ultrafast -pix_fmt yuv420p "
 Global $g_sCfgRecordContainerArgs = " -movflags +faststart "
+Global $g_bCfgRecordPcSound = False
+Global $g_bCfgRecordMic = False
+Global $g_sCfgAudioDevice = ""
+Global $g_aAudioDeviceNames[0]
+Global $g_aAudioDeviceAlts[0]
+Global $g_iCfgAudioSyncMs = 200
+Global $g_iAudioHelperPid = 0
+Global $g_bRecordingLoopback = False
+Global $g_bRecordingMicTrack = False
+Global $g_sRecTempVideo = ""
+Global $g_sRecTempAudio = ""
+Global $g_iRecLaunchDelayMs = 0
 Global $g_bRecording = False
 Global $g_iRecordingPid = 0
 Global $g_sRecordingFile = ""
@@ -162,12 +195,18 @@ Func _CreateMainWindow()
     $g_idCmbProfile = GUICtrlCreateCombo("", $CMB_PROFILE_LEFT, $CMB_PROFILE_TOP, $CMB_PROFILE_WIDTH, $CMB_PROFILE_HEIGHT, $CBS_DROPDOWNLIST)
     $g_idLblRefresh = GUICtrlCreateLabel("Fps", $LBL_REFRESH_LEFT, $LBL_REFRESH_TOP, $LBL_REFRESH_WIDTH, $INFO_HEIGHT)
     $g_idCmbFps = GUICtrlCreateCombo("", $CMB_REFRESH_LEFT, $CMB_REFRESH_TOP, $CMB_REFRESH_WIDTH, $CMB_REFRESH_HEIGHT, $CBS_DROPDOWNLIST)
+    $g_idChkPcSound = GUICtrlCreateCheckbox("Son du PC", $CHK_PCSOUND_LEFT, $CHK_PCSOUND_TOP, $CHK_PCSOUND_WIDTH, $CHK_HEIGHT)
+    $g_idChkMic = GUICtrlCreateCheckbox("Micro", $CHK_MIC_LEFT, $CHK_MIC_TOP, $CHK_MIC_WIDTH, $CHK_HEIGHT)
+    $g_idCmbAudio = GUICtrlCreateCombo("", $CMB_AUDIO_LEFT, $CMB_AUDIO_TOP, $CMB_AUDIO_WIDTH, $CMB_AUDIO_HEIGHT, $CBS_DROPDOWNLIST)
     GUICtrlSetOnEvent($g_idBtnSelect, "_OnPickRegion")
     GUICtrlSetOnEvent($g_idBtnPause, "_OnTogglePause")
     GUICtrlSetOnEvent($g_idBtnRecord, "_OnToggleRecording")
     GUICtrlSetOnEvent($g_idBtnRecordings, "_OnOpenRecordingsFolder")
     GUICtrlSetOnEvent($g_idCmbProfile, "_OnChangeProfile")
     GUICtrlSetOnEvent($g_idCmbFps, "_OnChangeFps")
+    GUICtrlSetOnEvent($g_idChkPcSound, "_OnToggleAudio")
+    GUICtrlSetOnEvent($g_idChkMic, "_OnToggleAudio")
+    GUICtrlSetOnEvent($g_idCmbAudio, "_OnChangeAudioDevice")
     GUICtrlSetOnEvent($g_idChkTop, "_OnToggleTopmost")
     GUICtrlSetOnEvent($g_idChkAffinity, "_OnToggleAffinity")
     GUICtrlSetOnEvent($g_idChkFollowMouse, "_OnToggleFollowMouse")
@@ -181,6 +220,9 @@ Func _CreateMainWindow()
     GUICtrlSetResizing($g_idCmbProfile, $GUI_DOCKALL)
     GUICtrlSetResizing($g_idLblRefresh, $GUI_DOCKALL)
     GUICtrlSetResizing($g_idCmbFps, $GUI_DOCKALL)
+    GUICtrlSetResizing($g_idChkPcSound, $GUI_DOCKALL)
+    GUICtrlSetResizing($g_idChkMic, $GUI_DOCKALL)
+    GUICtrlSetResizing($g_idCmbAudio, $GUI_DOCKALL)
     GUICtrlSetResizing($g_idChkTop, $GUI_DOCKALL)
     GUICtrlSetResizing($g_idChkAffinity, $GUI_DOCKALL)
     GUICtrlSetResizing($g_idChkFollowMouse, $GUI_DOCKALL)
@@ -193,6 +235,11 @@ Func _CreateMainWindow()
     If $g_bCfgFollowActiveNextOnly Then GUICtrlSetState($g_idChkFollowActiveNextOnly, $GUI_CHECKED)
     GUICtrlSetData($g_idCmbProfile, "Whatsapp|HighQuality|mobile", $g_sCfgProfile)
     GUICtrlSetData($g_idCmbFps, "10|24|30|60", String($g_iFps))
+    If $g_bCfgRecordPcSound Then GUICtrlSetState($g_idChkPcSound, $GUI_CHECKED)
+    If $g_bCfgRecordMic Then GUICtrlSetState($g_idChkMic, $GUI_CHECKED)
+    _EnumerateAudioDevices()
+    _PopulateAudioCombo()
+    _UpdateAudioUi()
     _UpdateFollowActiveNextOnlyUi()
 
     $g_idInfo = GUICtrlCreateLabel("", $MAIN_PADDING, $INFO_TOP, $PREVIEW_WIDTH, $INFO_HEIGHT)
@@ -204,6 +251,9 @@ Func _CreateMainWindow()
     GUICtrlSetFont($g_idCmbProfile, 9, 400, 0, "Segoe UI")
     GUICtrlSetFont($g_idLblRefresh, 9, 400, 0, "Segoe UI")
     GUICtrlSetFont($g_idCmbFps, 9, 400, 0, "Segoe UI")
+    GUICtrlSetFont($g_idChkPcSound, 9, 400, 0, "Segoe UI")
+    GUICtrlSetFont($g_idChkMic, 9, 400, 0, "Segoe UI")
+    GUICtrlSetFont($g_idCmbAudio, 9, 400, 0, "Segoe UI")
     GUICtrlSetFont($g_idInfo, 9, 400, 0, "Segoe UI")
     GUICtrlSetFont($g_idLblRecord, 9, 400, 0, "Segoe UI")
 
@@ -309,6 +359,18 @@ Func _OnChangeFps()
     $g_hRefreshTimer = TimerInit()
     _UpdateInfo()
     _SaveAllSettingsToIni()
+EndFunc
+
+Func _OnToggleAudio()
+    _UpdateAudioUi()
+    _SaveAllSettingsToIni()
+    _UpdateRecordingInfo()
+EndFunc
+
+Func _OnChangeAudioDevice()
+    $g_sCfgAudioDevice = GUICtrlRead($g_idCmbAudio)
+    _SaveAllSettingsToIni()
+    _UpdateRecordingInfo()
 EndFunc
 
 Func _OnToggleTopmost()
@@ -454,6 +516,15 @@ Func _LoadUiSettingsFromIni()
     $g_bCfgFollowActiveNextOnly = Int(IniRead($SETTINGS_INI, $SETTINGS_UI_SECTION, "follow_active_next_only", "1")) <> 0
     $g_iFps = _NormalizeFps(IniRead($SETTINGS_INI, $SETTINGS_UI_SECTION, "fps", String($DEFAULT_FPS)))
     $g_sCfgProfile = _NormalizeProfileName(IniRead($SETTINGS_INI, $SETTINGS_UI_SECTION, "profil", "Whatsapp"))
+    $g_sCfgAudioDevice = IniRead($SETTINGS_INI, $SETTINGS_UI_SECTION, "audio_device", "")
+    ; Ancien format : une seule case "Son" + liste contenant aussi "Son du PC (WASAPI)".
+    Local $bLegacyAudio = Int(IniRead($SETTINGS_INI, $SETTINGS_UI_SECTION, "record_audio", "0")) <> 0
+    Local $bLegacyPcSound = ($g_sCfgAudioDevice = $AUDIO_PCSOUND_LABEL)
+    If $bLegacyPcSound Then $g_sCfgAudioDevice = ""
+    $g_bCfgRecordPcSound = Int(IniRead($SETTINGS_INI, $SETTINGS_UI_SECTION, "record_pc_sound", String(Int($bLegacyAudio And $bLegacyPcSound)))) <> 0
+    $g_bCfgRecordMic = Int(IniRead($SETTINGS_INI, $SETTINGS_UI_SECTION, "record_mic", String(Int($bLegacyAudio And Not $bLegacyPcSound)))) <> 0
+    $g_iCfgAudioSyncMs = Int(IniRead($SETTINGS_INI, $SETTINGS_UI_SECTION, "audio_sync_ms", "200"))
+    If $g_iCfgAudioSyncMs < 0 Then $g_iCfgAudioSyncMs = 0
     _LoadRecordProfileFromIni($g_sCfgProfile)
     $g_iCfgMainX = Int(IniRead($SETTINGS_INI, $SETTINGS_UI_SECTION, "main_x", "-1"))
     $g_iCfgMainY = Int(IniRead($SETTINGS_INI, $SETTINGS_UI_SECTION, "main_y", "-1"))
@@ -480,6 +551,11 @@ Func _SaveAllSettingsToIni()
     IniWrite($SETTINGS_INI, $SETTINGS_UI_SECTION, "follow_active_next_only", _CheckedToInt($g_idChkFollowActiveNextOnly))
     IniWrite($SETTINGS_INI, $SETTINGS_UI_SECTION, "fps", $g_iFps)
     IniWrite($SETTINGS_INI, $SETTINGS_UI_SECTION, "profil", $g_sCfgProfile)
+    IniDelete($SETTINGS_INI, $SETTINGS_UI_SECTION, "record_audio")
+    IniWrite($SETTINGS_INI, $SETTINGS_UI_SECTION, "record_pc_sound", _CheckedToInt($g_idChkPcSound))
+    IniWrite($SETTINGS_INI, $SETTINGS_UI_SECTION, "record_mic", _CheckedToInt($g_idChkMic))
+    IniWrite($SETTINGS_INI, $SETTINGS_UI_SECTION, "audio_device", $g_sCfgAudioDevice)
+    IniWrite($SETTINGS_INI, $SETTINGS_UI_SECTION, "audio_sync_ms", $g_iCfgAudioSyncMs)
 
     Local $aMain = WinGetPos($g_hMain)
     If IsArray($aMain) Then
@@ -529,6 +605,9 @@ Func _SetRecordingUiLock($bLocked)
     If $g_idBtnRecordings <> 0 Then GUICtrlSetState($g_idBtnRecordings, $iState)
     If $g_idCmbProfile <> 0 Then GUICtrlSetState($g_idCmbProfile, $iState)
     If $g_idCmbFps <> 0 Then GUICtrlSetState($g_idCmbFps, $iState)
+    If $g_idChkPcSound <> 0 Then GUICtrlSetState($g_idChkPcSound, $iState)
+    If $g_idChkMic <> 0 Then GUICtrlSetState($g_idChkMic, $iState)
+    If $g_idCmbAudio <> 0 Then GUICtrlSetState($g_idCmbAudio, $iState)
     If $g_idChkTop <> 0 Then GUICtrlSetState($g_idChkTop, $iState)
     If $g_idChkAffinity <> 0 Then GUICtrlSetState($g_idChkAffinity, $iState)
     If $g_idChkFollowMouse <> 0 Then GUICtrlSetState($g_idChkFollowMouse, $iState)
@@ -541,6 +620,7 @@ Func _SetRecordingUiLock($bLocked)
     EndIf
 
     _UpdateFollowActiveNextOnlyUi()
+    _UpdateAudioUi()
     If $g_idBtnRecord <> 0 Then GUICtrlSetState($g_idBtnRecord, $GUI_ENABLE)
 EndFunc
 
@@ -710,11 +790,43 @@ Func _StartRecording()
         Return
     EndIf
 
+    Local $bLoopback = ($g_idChkPcSound <> 0 And GUICtrlRead($g_idChkPcSound) = $GUI_CHECKED)
+    Local $bMic = ($g_idChkMic <> 0 And GUICtrlRead($g_idChkMic) = $GUI_CHECKED)
+    Local $sAudioInput = ""
+    Local $sAudioCodecArgs = ""
+    If $bMic Then
+        Local $sAudioAlt = _GetSelectedAudioDeviceAlt()
+        If $sAudioAlt = "" Then
+            MsgBox(48, "DesktopRender", "L'enregistrement du micro est active mais aucune entree audio valide n'est selectionnee.")
+            Return
+        EndIf
+        $sAudioInput = ' -f dshow -rtbufsize 128M -i audio="' & $sAudioAlt & '"'
+        $sAudioCodecArgs = _GetAudioCodecArgs()
+    EndIf
+
     DirCreate($RECORDINGS_DIR)
     $g_sRecordingFile = $RECORDINGS_DIR & "\DesktopRender_" & @YEAR & "-" & StringFormat("%02d", @MON) & "-" & StringFormat("%02d", @MDAY) & "_" & _
         StringFormat("%02d", @HOUR) & "-" & StringFormat("%02d", @MIN) & "-" & StringFormat("%02d", @SEC) & "." & $g_sCfgRecordFormat
     Local $iVideoW = _GetEvenVideoSize($g_iSelW)
     Local $iVideoH = _GetEvenVideoSize($g_iSelH)
+
+    ; Son du PC : la video (et le micro s'il est active) est capturee dans un fichier
+    ; temporaire pendant que le module WASAPI enregistre l'audio ; les deux sont
+    ; fusionnes a l'arret (micro et son du PC mixes dans une seule piste).
+    Local $sOutputFile = $g_sRecordingFile
+    Local $hLaunchTimer = 0
+    $g_iRecLaunchDelayMs = 0
+    If $bLoopback Then
+        If Not _StartLoopbackHelper() Then
+            $g_sRecordingFile = ""
+            _UpdateRecordingInfo()
+            Return
+        EndIf
+        $hLaunchTimer = TimerInit()
+        $g_sRecTempVideo = $RECORDINGS_DIR & "\~DesktopRender_video_tmp." & $g_sCfgRecordFormat
+        FileDelete($g_sRecTempVideo)
+        $sOutputFile = $g_sRecTempVideo
+    EndIf
 
     Local $sCmd = '"' & $sFfmpeg & '"' & _
         " -hide_banner -loglevel error -y" & _
@@ -723,16 +835,28 @@ Func _StartRecording()
         " -offset_y " & $g_iSelY & _
         " -video_size " & $iVideoW & "x" & $iVideoH & _
         " -draw_mouse 1 -i desktop" & _
+        $sAudioInput & _
         " -c:v " & $g_sCfgRecordCodec & _
         $g_sCfgRecordCodecArgs & _
+        $sAudioCodecArgs & _
         $g_sCfgRecordContainerArgs & _
-        '"' & $g_sRecordingFile & '"'
-    $g_iRecordingPid = Run($sCmd, @ScriptDir, @SW_HIDE, $STDIN_CHILD + $STDERR_CHILD + $STDOUT_CHILD)
+        '"' & $sOutputFile & '"'
+	ConsoleWrite($sCmd & @CRLF)
+	$g_iRecordingPid = Run($sCmd, @ScriptDir, @SW_HIDE, $STDIN_CHILD + $STDERR_CHILD + $STDOUT_CHILD)
     If $g_iRecordingPid = 0 Then
+        If $bLoopback Then
+            _StopLoopbackHelper()
+            FileDelete($g_sRecTempAudio)
+            $g_sRecTempVideo = ""
+            $g_sRecTempAudio = ""
+        EndIf
         $g_sRecordingFile = ""
         MsgBox(16, "DesktopRender", "Impossible de demarrer ffmpeg.")
         Return
     EndIf
+    If $bLoopback Then $g_iRecLaunchDelayMs = Int(TimerDiff($hLaunchTimer))
+    $g_bRecordingLoopback = $bLoopback
+    $g_bRecordingMicTrack = $bMic
 
     $g_bRecording = True
     GUICtrlSetData($g_idBtnRecord, "Arreter")
@@ -756,6 +880,7 @@ Func _StopRecording($bShowMessage = True)
 
     $g_bRecording = False
     $g_iRecordingPid = 0
+    If $g_bRecordingLoopback Then _FinalizeLoopbackRecording()
     GUICtrlSetData($g_idBtnRecord, "Enregistrer")
     _SetRecordingUiLock(False)
     _UpdateRecordingInfo()
@@ -771,6 +896,7 @@ Func _EnsureRecordingProcessAlive()
 
     $g_bRecording = False
     $g_iRecordingPid = 0
+    If $g_bRecordingLoopback Then _FinalizeLoopbackRecording()
     GUICtrlSetData($g_idBtnRecord, "Enregistrer")
     _SetRecordingUiLock(False)
     _UpdateRecordingInfo()
@@ -780,10 +906,22 @@ EndFunc
 Func _UpdateRecordingInfo()
     If $g_idLblRecord = 0 Then Return
 
+    Local $sAudio = ""
+    If $g_idChkPcSound <> 0 And GUICtrlRead($g_idChkPcSound) = $GUI_CHECKED Then $sAudio = "PC"
+    If $g_idChkMic <> 0 And GUICtrlRead($g_idChkMic) = $GUI_CHECKED Then
+        Local $sDevice = ""
+        If $g_idCmbAudio <> 0 Then $sDevice = GUICtrlRead($g_idCmbAudio)
+        If $sDevice = "" Then $sDevice = "aucune entree"
+        If $sAudio <> "" Then $sAudio &= " + "
+        $sAudio &= "micro (" & $sDevice & ")"
+    EndIf
+    If $sAudio = "" Then $sAudio = "desactive"
+    $sAudio = "Son : " & $sAudio
+
     If $g_bRecording Then
-        GUICtrlSetData($g_idLblRecord, "Profil : " & $g_sCfgProfile & " | Video : enregistrement en cours...")
+        GUICtrlSetData($g_idLblRecord, "Profil : " & $g_sCfgProfile & " | Video : enregistrement en cours... | " & $sAudio)
     Else
-        GUICtrlSetData($g_idLblRecord, "Profil : " & $g_sCfgProfile & " | Video : inactive")
+        GUICtrlSetData($g_idLblRecord, "Profil : " & $g_sCfgProfile & " | Video : inactive | " & $sAudio)
     EndIf
 EndFunc
 
@@ -809,6 +947,238 @@ Func _ResolveFfmpegPath()
     If UBound($aLines) = 0 Then Return ""
     If FileExists($aLines[0]) Then Return $aLines[0]
     Return ""
+EndFunc
+
+Func _EnumerateAudioDevices()
+    ReDim $g_aAudioDeviceNames[0]
+    ReDim $g_aAudioDeviceAlts[0]
+
+    Local $sFfmpeg = _ResolveFfmpegPath()
+    If $sFfmpeg = "" Then Return
+
+    ; ffmpeg liste les peripheriques sur stderr en UTF-8 : redirection vers un fichier
+    ; temporaire lu en binaire pour decoder correctement les noms accentues.
+    Local $sTmpFile = @TempDir & "\DesktopRender_audio_devices.txt"
+    Local $iPid = Run(@ComSpec & ' /c ""' & $sFfmpeg & '" -hide_banner -list_devices true -f dshow -i dummy 2>"' & $sTmpFile & '""', @ScriptDir, @SW_HIDE)
+    If $iPid = 0 Then Return
+    ProcessWaitClose($iPid, 10)
+
+    Local $hFile = FileOpen($sTmpFile, $FO_BINARY)
+    If $hFile = -1 Then Return
+    Local $sOutput = BinaryToString(FileRead($hFile), $SB_UTF8)
+    FileClose($hFile)
+    FileDelete($sTmpFile)
+
+    Local $aLines = StringSplit($sOutput, @LF, 2)
+    Local $sSection = ""
+    Local $sPendingName = ""
+    Local $i, $sLine, $aAlt, $aTyped, $aPlain
+    For $i = 0 To UBound($aLines) - 1
+        $sLine = StringReplace($aLines[$i], @CR, "")
+
+        If StringInStr($sLine, "DirectShow video devices") Then
+            $sSection = "video"
+            ContinueLoop
+        EndIf
+        If StringInStr($sLine, "DirectShow audio devices") Then
+            $sSection = "audio"
+            ContinueLoop
+        EndIf
+
+        $aAlt = StringRegExp($sLine, 'Alternative name\s*"([^"]+)"', 1)
+        If Not @error Then
+            If $sPendingName <> "" Then _AddAudioDevice($sPendingName, $aAlt[0])
+            $sPendingName = ""
+            ContinueLoop
+        EndIf
+
+        ; format recent : [dshow @ ...] "Nom" (audio)
+        $aTyped = StringRegExp($sLine, '"([^"]+)"\s*\(([^)]+)\)\s*$', 1)
+        If Not @error Then
+            $sPendingName = ""
+            If StringInStr($aTyped[1], "audio") Then $sPendingName = $aTyped[0]
+            ContinueLoop
+        EndIf
+
+        ; format ancien : nom seul sous l'en-tete de section
+        $aPlain = StringRegExp($sLine, '\]\s*"([^"]+)"\s*$', 1)
+        If Not @error Then
+            $sPendingName = ""
+            If $sSection = "audio" Then $sPendingName = $aPlain[0]
+        EndIf
+    Next
+
+    If $sPendingName <> "" Then _AddAudioDevice($sPendingName, "")
+EndFunc
+
+Func _AddAudioDevice($sName, $sAlt)
+    If $sAlt = "" Then $sAlt = $sName
+    Local $iCount = UBound($g_aAudioDeviceNames)
+    ReDim $g_aAudioDeviceNames[$iCount + 1]
+    ReDim $g_aAudioDeviceAlts[$iCount + 1]
+    $g_aAudioDeviceNames[$iCount] = $sName
+    $g_aAudioDeviceAlts[$iCount] = $sAlt
+EndFunc
+
+Func _PopulateAudioCombo()
+    If $g_idCmbAudio = 0 Then Return
+
+    GUICtrlSetData($g_idCmbAudio, "")
+    Local $sList = ""
+    Local $i
+    For $i = 0 To UBound($g_aAudioDeviceNames) - 1
+        If $i > 0 Then $sList &= "|"
+        $sList &= $g_aAudioDeviceNames[$i]
+    Next
+
+    Local $sSelect = ""
+    If UBound($g_aAudioDeviceNames) > 0 Then $sSelect = $g_aAudioDeviceNames[0]
+    For $i = 0 To UBound($g_aAudioDeviceNames) - 1
+        If $g_aAudioDeviceNames[$i] = $g_sCfgAudioDevice Then
+            $sSelect = $g_sCfgAudioDevice
+            ExitLoop
+        EndIf
+    Next
+
+    GUICtrlSetData($g_idCmbAudio, $sList, $sSelect)
+    $g_sCfgAudioDevice = $sSelect
+EndFunc
+
+Func _UpdateAudioUi()
+    If $g_idCmbAudio = 0 Then Return
+    If $g_idChkMic <> 0 And GUICtrlRead($g_idChkMic) = $GUI_CHECKED Then
+        GUICtrlSetState($g_idCmbAudio, $GUI_ENABLE)
+    Else
+        GUICtrlSetState($g_idCmbAudio, $GUI_DISABLE)
+    EndIf
+EndFunc
+
+Func _GetSelectedAudioDeviceAlt()
+    If $g_idCmbAudio = 0 Then Return ""
+    Local $sSel = GUICtrlRead($g_idCmbAudio)
+    If $sSel = "" Then Return ""
+    Local $i
+    For $i = 0 To UBound($g_aAudioDeviceNames) - 1
+        If $g_aAudioDeviceNames[$i] = $sSel Then Return $g_aAudioDeviceAlts[$i]
+    Next
+    Return ""
+EndFunc
+
+Func _GetAudioCodecArgs()
+    If $g_sCfgRecordFormat = "avi" Then Return " -c:a libmp3lame -b:a 192k"
+    Return " -c:a aac -b:a 160k"
+EndFunc
+
+Func _EnsureLoopbackHelper()
+    If FileExists($AUDIO_HELPER_EXE) Then Return True
+
+    If Not FileExists($AUDIO_HELPER_SRC) Then
+        MsgBox(16, "DesktopRender", "Fichier introuvable : " & $AUDIO_HELPER_SRC & @CRLF & _
+            "Ce fichier est necessaire pour capturer le son du PC (WASAPI).")
+        Return False
+    EndIf
+
+    If $g_idLblRecord <> 0 Then GUICtrlSetData($g_idLblRecord, "Compilation du module de capture audio (premiere utilisation)...")
+    Local $sPs = "Add-Type -TypeDefinition ([IO.File]::ReadAllText('" & $AUDIO_HELPER_SRC & "')) -OutputAssembly '" & $AUDIO_HELPER_EXE & "' -OutputType ConsoleApplication"
+    RunWait('powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "' & $sPs & '"', @ScriptDir, @SW_HIDE)
+
+    If Not FileExists($AUDIO_HELPER_EXE) Then
+        MsgBox(16, "DesktopRender", "Impossible de compiler le module de capture du son du PC (WASAPI).")
+        Return False
+    EndIf
+    Return True
+EndFunc
+
+Func _StartLoopbackHelper()
+    If Not _EnsureLoopbackHelper() Then Return False
+
+    DirCreate($RECORDINGS_DIR)
+    $g_sRecTempAudio = $RECORDINGS_DIR & "\~DesktopRender_audio_tmp.wav"
+    FileDelete($AUDIO_FLAG_FILE)
+    FileDelete($AUDIO_STOP_FILE)
+    FileDelete($g_sRecTempAudio)
+
+    $g_iAudioHelperPid = Run('"' & $AUDIO_HELPER_EXE & '" "' & $g_sRecTempAudio & '" "' & $AUDIO_FLAG_FILE & '" "' & $AUDIO_STOP_FILE & '" ' & $AUDIO_MAX_SECONDS, @ScriptDir, @SW_HIDE)
+    If $g_iAudioHelperPid = 0 Then
+        $g_sRecTempAudio = ""
+        MsgBox(16, "DesktopRender", "Impossible de demarrer la capture du son du PC.")
+        Return False
+    EndIf
+
+    Local $hWait = TimerInit()
+    While Not FileExists($AUDIO_FLAG_FILE)
+        If Not ProcessExists($g_iAudioHelperPid) Or TimerDiff($hWait) > 8000 Then
+            _StopLoopbackHelper()
+            $g_sRecTempAudio = ""
+            MsgBox(16, "DesktopRender", "La capture du son du PC (WASAPI) n'a pas pu demarrer.")
+            Return False
+        EndIf
+        Sleep(20)
+    WEnd
+    Return True
+EndFunc
+
+Func _StopLoopbackHelper()
+    If $g_iAudioHelperPid <> 0 And ProcessExists($g_iAudioHelperPid) Then
+        FileWrite($AUDIO_STOP_FILE, "stop")
+        ProcessWaitClose($g_iAudioHelperPid, 5)
+        If ProcessExists($g_iAudioHelperPid) Then ProcessClose($g_iAudioHelperPid)
+    EndIf
+    $g_iAudioHelperPid = 0
+    FileDelete($AUDIO_STOP_FILE)
+    FileDelete($AUDIO_FLAG_FILE)
+EndFunc
+
+Func _FinalizeLoopbackRecording()
+    _StopLoopbackHelper()
+    $g_bRecordingLoopback = False
+    Local $bMicTrack = $g_bRecordingMicTrack
+    $g_bRecordingMicTrack = False
+
+    Local $sVideo = $g_sRecTempVideo
+    Local $sAudio = $g_sRecTempAudio
+    $g_sRecTempVideo = ""
+    $g_sRecTempAudio = ""
+    If $sVideo = "" Or Not FileExists($sVideo) Then Return
+
+    Local $sFfmpeg = _ResolveFfmpegPath()
+    If $sFfmpeg = "" Or $sAudio = "" Or Not FileExists($sAudio) Then
+        FileMove($sVideo, $g_sRecordingFile, 1)
+        Return
+    EndIf
+
+    If $g_idLblRecord <> 0 Then GUICtrlSetData($g_idLblRecord, "Fusion audio/video en cours...")
+
+    ; L'audio demarre avant la video : on coupe le debut du WAV pour compenser
+    ; (delai mesure entre le debut de la capture audio et le lancement de ffmpeg,
+    ;  plus audio_sync_ms depuis l'ini pour le temps d'initialisation de ffmpeg).
+    Local $iTrimMs = $g_iRecLaunchDelayMs + $g_iCfgAudioSyncMs
+    If $iTrimMs < 0 Then $iTrimMs = 0
+
+    ; Micro + son du PC : les deux sont mixes dans une seule piste audio
+    ; (micro deja capture avec la video, son du PC depuis le WAV).
+    Local $sMaps = " -map 0:v -map 1:a -c:v copy" & _GetAudioCodecArgs()
+    If $bMicTrack Then
+        $sMaps = ' -filter_complex "[0:a][1:a]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]"' & _
+            ' -map 0:v -map "[a]" -c:v copy' & _GetAudioCodecArgs()
+    EndIf
+
+    Local $sCmd = '"' & $sFfmpeg & '"' & _
+        " -hide_banner -loglevel error -y" & _
+        ' -i "' & $sVideo & '"' & _
+        " -ss " & StringFormat("%.3f", $iTrimMs / 1000) & ' -i "' & $sAudio & '"' & _
+        $sMaps & _
+        $g_sCfgRecordContainerArgs & _
+        '-shortest "' & $g_sRecordingFile & '"'
+    ConsoleWrite($sCmd & @CRLF)
+    Local $iExit = RunWait($sCmd, @ScriptDir, @SW_HIDE)
+
+    If $iExit = 0 And FileExists($g_sRecordingFile) Then
+        FileDelete($sVideo)
+        FileDelete($sAudio)
+    Else
+        MsgBox(48, "DesktopRender", "La fusion audio/video a echoue. Fichiers bruts conserves :" & @CRLF & $sVideo & @CRLF & $sAudio)
+    EndIf
 EndFunc
 
 Func _UpdateFollowMouseRegion()
